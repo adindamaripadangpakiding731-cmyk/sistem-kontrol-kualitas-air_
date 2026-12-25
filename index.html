@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulasi Kontrol Kualitas Air PID</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --border: #334155;
+      --accent: #38bdf8;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 20px; }
+    .container { max-width: 1120px; margin: 0 auto; }
+    h1 { margin: 0 0 6px; font-size: 1.5rem; }
+    .subtitle { color: var(--muted); margin: 0 0 18px; font-size: 0.95rem; }
+
+    .grid-top { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-bottom: 16px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+
+    .tank-wrap { display: flex; gap: 16px; align-items: center; }
+    .tank {
+      width: 130px; height: 170px; border: 3px solid #cbd5e1; border-radius: 10px;
+      position: relative; overflow: hidden; background: #0b1324; flex-shrink: 0;
+    }
+    .water {
+      position: absolute; left: 0; right: 0; bottom: 0; height: 78%;
+      transition: background-color 0.25s linear;
+    }
+    .badge {
+      display: inline-block; padding: 4px 10px; border-radius: 999px;
+      font-weight: 700; font-size: 0.85rem; margin-bottom: 8px;
+    }
+    .metrics { font-size: 0.9rem; line-height: 1.6; color: #e2e8f0; }
+
+    .controls-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin-bottom: 16px; }
+    label { display: flex; justify-content: space-between; font-size: 0.85rem; color: #cbd5e1; margin-bottom: 4px; }
+    input[type="range"] { width: 100%; }
+
+    .btn-row { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; }
+    button {
+      background: var(--accent); color: #082f49; border: none; border-radius: 8px;
+      padding: 9px 14px; font-weight: 700; cursor: pointer;
+    }
+    button.secondary { background: #334155; color: var(--text); }
+
+    .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 16px; }
+    canvas { background: #0b1324; border-radius: 10px; padding: 8px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Simulasi Kontrol Kualitas Air (PID)</h1>
+    <p class="subtitle">Pemantauan & kontrol otomatis Kekeruhan (NTU) dan pH Air secara real-time</p>
+
+    <div class="btn-row">
+      <button id="toggleBtn">Pause</button>
+      <button class="secondary" id="resetBtn">Reset</button>
+      <button class="secondary" id="spikeBtn">Lonjakan Keruh & Asam</button>
+      <button class="secondary" id="alkaliBtn">Lonjakan Basa</button>
+    </div>
+
+    <div class="grid-top">
+      <div class="card">
+        <div class="tank-wrap">
+          <div class="tank">
+            <div class="water" id="waterBox"></div>
+          </div>
+          <div>
+            <div id="turbBadge" class="badge">Jernih</div>
+            <div class="metrics" id="turbMetrics"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="badge" id="phBadge">Netral</div>
+        <div class="metrics" id="phMetrics"></div>
+        <p class="subtitle" style="margin-top:10px; margin-bottom:0;">
+          Acuan pH: Asam (&lt; 6.5) · Netral (6.5–7.5) · Basa (&gt; 7.5)
+        </p>
+      </div>
+    </div>
+
+    <div class="card controls-grid">
+      <div>
+        <label>Setpoint Kekeruhan (NTU) <span id="spTurbVal">2.0</span></label>
+        <input type="range" id="spTurb" min="0.5" max="20" step="0.5" value="2.0" />
+      </div>
+      <div>
+        <label>Gangguan Keruh Masuk (NTU) <span id="distTurbVal">18</span></label>
+        <input type="range" id="distTurb" min="0" max="60" step="1" value="18" />
+      </div>
+      <div>
+        <label>Kp Turbidity <span id="kpTurbVal">2.2</span></label>
+        <input type="range" id="kpTurb" min="0.2" max="6" step="0.1" value="2.2" />
+      </div>
+
+      <div>
+        <label>Setpoint pH <span id="spPhVal">7.0</span></label>
+        <input type="range" id="spPh" min="5.5" max="8.5" step="0.1" value="7.0" />
+      </div>
+      <div>
+        <label>Gangguan pH Masuk <span id="distPhVal">5.2</span></label>
+        <input type="range" id="distPh" min="3.0" max="11.0" step="0.1" value="5.2" />
+      </div>
+      <div>
+        <label>Kp pH Dosing <span id="kpPhVal">18.0</span></label>
+        <input type="range" id="kpPh" min="2" max="40" step="0.5" value="18.0" />
+      </div>
+    </div>
+
+    <div class="charts">
+      <div class="card"><canvas id="turbChart" height="190"></canvas></div>
+      <div class="card"><canvas id="phChart" height="190"></canvas></div>
+    </div>
+  </div>
+
+  <script>
+    const dt = 0.2;
+    let running = true;
+    let t = 0;
+
+    let turbidity = 34.0;
+    let ph = 5.4;
+
+    let errTurbPrev = 0, intTurb = 0, uTurb = 0;
+    let errPhPrev = 0, intPh = 0, uPh = 0;
+
+    const el = (id) => document.getElementById(id);
+    const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+
+    function makeChart(canvasId, label, minY, maxY, colorActual, colorSp) {
+      return new Chart(el(canvasId), {
+        type: 'line',
+        data: {
+          labels: [],
+          datasets: [
+            { label, data: [], borderColor: colorActual, borderWidth: 2, pointRadius: 0, tension: 0.25 },
+            { label: 'Setpoint', data: [], borderColor: colorSp, borderWidth: 1.5, borderDash: [5, 5], pointRadius: 0 }
+          ]
+        },
+        options: {
+          animation: false,
+          responsive: true,
+          scales: {
+            x: { ticks: { color: '#94a3b8', maxTicksLimit: 8 }, grid: { color: '#1e293b' } },
+            y: { min: minY, max: maxY, ticks: { color: '#94a3b8' }, grid: { color: '#1e293b' } }
+          },
+          plugins: { legend: { labels: { color: '#e2e8f0' } } }
+        }
+      });
+    }
+
+    const turbChart = makeChart('turbChart', 'Kekeruhan (NTU)', 0, 60, '#38bdf8', '#facc15');
+    const phChart = makeChart('phChart', 'pH Air', 3, 11, '#34d399', '#f472b6');
+
+    function syncLabels() {
+      el('spTurbVal').textContent = Number(el('spTurb').value).toFixed(1);
+      el('distTurbVal').textContent = Number(el('distTurb').value).toFixed(0);
+      el('kpTurbVal').textContent = Number(el('kpTurb').value).toFixed(1);
+      el('spPhVal').textContent = Number(el('spPh').value).toFixed(1);
+      el('distPhVal').textContent = Number(el('distPh').value).toFixed(1);
+      el('kpPhVal').textContent = Number(el('kpPh').value).toFixed(1);
+    }
+
+    function updateStatusUI() {
+      let turbStatus = 'Jernih', badgeBg = '#16a34a';
+      if (turbidity > 15) { turbStatus = 'Keruh'; badgeBg = '#dc2626'; }
+      else if (turbidity > 5) { turbStatus = 'Agak Keruh'; badgeBg = '#d97706'; }
+
+      el('turbBadge').textContent = `Status: ${turbStatus}`;
+      el('turbBadge').style.background = badgeBg;
+      el('turbBadge').style.color = '#fff';
+
+      const mix = clamp(turbidity / 35, 0, 1);
+      const r = Math.round(56 + mix * 86);
+      const g = Math.round(189 - mix * 74);
+      const b = Math.round(248 - mix * 168);
+      el('waterBox').style.backgroundColor = `rgba(${r}, ${g}, ${b}, 0.88)`;
+
+      el('turbMetrics').innerHTML = `
+        Kekeruhan: <b>${turbidity.toFixed(2)} NTU</b><br/>
+        Setpoint: ${Number(el('spTurb').value).toFixed(1)} NTU<br/>
+        Dosis Koagulan (PID): <b>${uTurb.toFixed(1)}%</b>
+      `;
+
+      let phStatus = 'Netral', phBg = '#0284c7';
+      if (ph < 6.5) { phStatus = 'Asam'; phBg = '#ea580c'; }
+      else if (ph > 7.5) { phStatus = 'Basa'; phBg = '#7c3aed'; }
+
+      el('phBadge').textContent = `Status pH: ${phStatus}`;
+      el('phBadge').style.background = phBg;
+      el('phBadge').style.color = '#fff';
+
+      el('phMetrics').innerHTML = `
+        Nilai pH: <b>${ph.toFixed(2)}</b><br/>
+        Setpoint pH: ${Number(el('spPh').value).toFixed(1)}<br/>
+        Dosis Penetral (PID): <b>${uPh >= 0 ? '+' : ''}${uPh.toFixed(1)}%</b>
+      `;
+    }
+
+    function stepSimulation() {
+      if (!running) return;
+      t += dt;
+
+      const spTurb = Number(el('spTurb').value);
+      const distTurb = Number(el('distTurb').value);
+      const kpTurb = Number(el('kpTurb').value);
+      const kiTurb = 0.8, kdTurb = 0.4;
+
+      const errTurb = turbidity - spTurb;
+      intTurb = clamp(intTurb + errTurb * dt, -50, 50);
+      const derTurb = (errTurb - errTurbPrev) / dt;
+      errTurbPrev = errTurb;
+      uTurb = clamp(kpTurb * errTurb + kiTurb * intTurb + kdTurb * derTurb, 0, 100);
+
+      const tauTurb = 3.5;
+      const dTurb = ((-turbidity + distTurb * 0.65 - (uTurb / 100) * 28) / tauTurb) * dt;
+      turbidity = clamp(turbidity + dTurb, 0.2, 60);
+
+      const spPh = Number(el('spPh').value);
+      const distPh = Number(el('distPh').value);
+      const kpPh = Number(el('kpPh').value);
+      const kiPh = 4.0, kdPh = 1.5;
+
+      const errPh = spPh - ph;
+      intPh = clamp(intPh + errPh * dt, -15, 15);
+      const derPh = (errPh - errPhPrev) / dt;
+      errPhPrev = errPh;
+      uPh = clamp(kpPh * errPh + kiPh * intPh + kdPh * derPh, -100, 100);
+
+      const tauPh = 4.0;
+      const dPh = ((-ph + distPh + (uPh / 100) * 4.5) / tauPh) * dt;
+      ph = clamp(ph + dPh, 3.0, 11.0);
+
+      const label = `${t.toFixed(1)}s`;
+      for (const [chart, val, sp] of [
+        [turbChart, turbidity, spTurb],
+        [phChart, ph, spPh]
+      ]) {
+        chart.data.labels.push(label);
+        chart.data.datasets[0].data.push(val);
+        chart.data.datasets[1].data.push(sp);
+        if (chart.data.labels.length > 90) {
+          chart.data.labels.shift();
+          chart.data.datasets[0].data.shift();
+          chart.data.datasets[1].data.shift();
+        }
+        chart.update('none');
+      }
+
+      updateStatusUI();
+    }
+
+    el('toggleBtn').addEventListener('click', () => {
+      running = !running;
+      el('toggleBtn').textContent = running ? 'Pause' : 'Lanjut';
+    });
+
+    el('resetBtn').addEventListener('click', () => {
+      t = 0; turbidity = 34.0; ph = 5.4;
+      errTurbPrev = 0; intTurb = 0; uTurb = 0;
+      errPhPrev = 0; intPh = 0; uPh = 0;
+      for (const c of [turbChart, phChart]) {
+        c.data.labels = [];
+        c.data.datasets.forEach(d => d.data = []);
+        c.update();
+      }
+      updateStatusUI();
+    });
+
+    el('spikeBtn').addEventListener('click', () => {
+      el('distTurb').value = 55;
+      el('distPh').value = 3.8;
+      syncLabels();
+    });
+
+    el('alkaliBtn').addEventListener('click', () => {
+      el('distPh').value = 10.4;
+      syncLabels();
+    });
+
+    ['spTurb', 'distTurb', 'kpTurb', 'spPh', 'distPh', 'kpPh'].forEach(id => {
+      el(id).addEventListener('input', syncLabels);
+    });
+
+    syncLabels();
+    updateStatusUI();
+    setInterval(stepSimulation, 200);
+  </script>
+</body>
+</html>
